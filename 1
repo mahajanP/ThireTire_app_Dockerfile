@@ -1,0 +1,66 @@
+#!/bin/bash
+
+set -e
+
+NETWORK_NAME="devboard-net"
+
+# Create .env if it doesn't exist
+if [ ! -f ".env" ]; then
+    if [ -f ".env.example" ]; then
+        echo "Creating .env from .env.example..."
+        cp .env.example .env
+    else
+        echo "Error: .env.example not found."
+        exit 1
+    fi
+fi
+
+# Load environment variables
+set -a
+. ./.env
+set +a
+
+# Create Docker network if it doesn't exist
+docker network inspect "$NETWORK_NAME" >/dev/null 2>&1 || docker network create "$NETWORK_NAME"
+
+# Remove existing containers
+for container in postgres backend frontend; do
+    docker rm -f "$container" >/dev/null 2>&1 || true
+done
+
+echo "Starting PostgreSQL..."
+docker run -d \
+  --name postgres \
+  --network "$NETWORK_NAME" \
+  --env-file .env \
+  -v "$PWD/init/postgres:/docker-entrypoint-initdb.d:ro" \
+  -p 5432:5432 \
+  postgres:16-alpine
+
+echo "Waiting for PostgreSQL to initialize..."
+sleep 10
+
+echo "Starting Backend..."
+docker run -d \
+  --name backend \
+  --network "$NETWORK_NAME" \
+  --env-file .env \
+  -e PORT=8080 \
+  -e POSTGRES_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable" \
+  -p 8081:8080 \
+  devboard-bk:latest
+
+echo "Starting Frontend..."
+docker run -d \
+  --name frontend \
+  --network "$NETWORK_NAME" \
+  -p 8080:4173 \
+  devboard-fe:latest
+
+echo ""
+echo "======================================"
+echo "All containers started successfully!"
+echo "Frontend : http://localhost:8080"
+echo "Backend  : http://localhost:8081"
+echo "Postgres : localhost:5432"
+echo "======================================"
